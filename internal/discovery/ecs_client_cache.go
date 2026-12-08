@@ -102,6 +102,10 @@ func (c *ecsClientCache) DescribeTasks(ctx context.Context, params *ecs.Describe
 		return response, err
 	}
 	for _, task := range response.Tasks {
+		if taskIP(task) == "" {
+			// ECS may not have assigned the IP yet. Describe the task again on the next refresh.
+			continue
+		}
 		c.cache.SetDefault("DescribeTasks-"+*task.TaskArn, &task)
 	}
 

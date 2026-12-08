@@ -181,14 +181,14 @@ func (d *discovery) refresh(ctx context.Context) ([]*targetgroup.Group, error) {
 			}
 
 			for _, task := range tasks.Tasks {
-				if len(task.Containers) == 0 || len(task.Containers[0].NetworkInterfaces) == 0 {
-					level.Warn(d.logger).Log("msg", "Task has no network interfaces", "task", task, "cluster", clusterName, "service", serviceName)
+				ip := taskIP(task)
+				if ip == "" {
+					level.Warn(d.logger).Log("msg", "Task has no network interfaces", "task", taskDiagnosticsJSON(task), "cluster", clusterName, "service", serviceName)
 					continue
 				}
 
-				ip := task.Containers[0].NetworkInterfaces[0].PrivateIpv4Address
 				tg.Targets = append(tg.Targets, model.LabelSet{
-					model.AddressLabel: model.LabelValue(*ip),
+					model.AddressLabel: model.LabelValue(ip),
 				})
 			}
 
@@ -198,6 +198,41 @@ func (d *discovery) refresh(ctx context.Context) ([]*targetgroup.Group, error) {
 
 	level.Info(d.logger).Log("msg", "Refreshed targets", "targets", len(tgs))
 	return tgs, nil
+}
+
+// taskIP returns the first private IPv4 address found on the containers' network interfaces.
+// If no container has one, it returns the address from the task's ElasticNetworkInterface attachment.
+// It returns an empty string when neither has an address.
+func taskIP(task types.Task) string {
+	for _, container := range task.Containers {
+		for _, networkInterface := range container.NetworkInterfaces {
+			if ip := aws.ToString(networkInterface.PrivateIpv4Address); ip != "" {
+				return ip
+			}
+		}
+	}
+
+	for _, attachment := range task.Attachments {
+		if ip := attachmentIP(attachment); ip != "" {
+			return ip
+		}
+	}
+
+	return ""
+}
+
+func attachmentIP(attachment types.Attachment) string {
+	if aws.ToString(attachment.Type) != "ElasticNetworkInterface" {
+		return ""
+	}
+
+	for _, detail := range attachment.Details {
+		if aws.ToString(detail.Name) == "privateIPv4Address" {
+			return aws.ToString(detail.Value)
+		}
+	}
+
+	return ""
 }
 
 func tagsToLabelSet(tags []types.Tag) model.LabelSet {
